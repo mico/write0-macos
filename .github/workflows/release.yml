@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check tag matches app version
+        run: |
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          if [[ "v$VERSION" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match CFBundleShortVersionString $VERSION in Resources/Info.plist"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - run: swift test
+      - run: scripts/build-app.sh
+
+      - name: Package
+        run: |
+          ZIP="write0-$VERSION-macos.zip"
+          ditto -c -k --keepParent build/write0.app "build/$ZIP"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+          echo "SHA256=$(shasum -a 256 "build/$ZIP" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > build/notes.md <<NOTES
+          ## Download
+
+          **[$ZIP](https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$ZIP)**: universal app (Apple Silicon + Intel), requires **macOS 15 or later**.
+
+          1. Download and unzip.
+          2. Drag \`write0.app\` into \`/Applications\`.
+          3. The app is ad-hoc signed, not notarized, so macOS blocks the first launch. Either open it once and then click **Open Anyway** in **System Settings → Privacy & Security**, or run \`xattr -dr com.apple.quarantine /Applications/write0.app\` in Terminal.
+
+          SHA-256: \`$SHA256\`
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "build/$ZIP" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "write0 $VERSION" \
+            --notes-file build/notes.md \
+            --generate-notes

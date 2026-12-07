@@ -18,6 +18,17 @@ A native Mac version of [write0](https://write.omarbadri.dev/), built with Swift
 - **Writing comforts.** A centered column with adjustable line length, and text that grows with the window while keeping that length. The bundled iA Writer Duo (default), Mono and Quattro fonts, plus the system Sans and Serif. A blue caret as tall as the text that fades as it blinks, and chrome that fades while you type. Pressing Return continues a list, and Tab/⇧Tab nests list items. The Format menu has Markdown shortcuts: ⌘B, ⌘I, ⌘K, ⌘1–⌘6 and more.
 - **Light and dark.** Follows the system appearance, or you can pick one in Settings.
 
+## Download
+
+Get the latest `write0-<version>-macos.zip` from [Releases](https://github.com/mico/write0-macos/releases/latest). It is a universal app (Apple Silicon and Intel) and needs macOS 15 or later.
+
+1. Unzip it and drag `write0.app` into `/Applications`.
+2. The app is ad-hoc signed and not notarized, so macOS blocks the first launch. Open it once, then click **Open Anyway** in **System Settings → Privacy & Security**. Or run this in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/write0.app
+   ```
+
 ## Build & run
 
 Requires macOS 15 or later and Xcode 16 or later (Swift 6 toolchain).
@@ -26,7 +37,9 @@ Requires macOS 15 or later and Xcode 16 or later (Swift 6 toolchain).
 scripts/build-app.sh --open
 ```
 
-This builds a release binary and assembles an ad-hoc-signed `build/write0.app`. To install it, drag the app into `/Applications`.
+This builds a universal release binary and assembles an ad-hoc-signed `build/write0.app`. To install it, drag the app into `/Applications`.
+
+To publish a release, bump `CFBundleShortVersionString` in `Resources/Info.plist`, then push a matching tag (for example `v0.2.0`). The Release workflow tests, builds and zips the app and attaches the zip to a new GitHub release.
 
 To work on the code, open `Package.swift` in Xcode, or run:
 
