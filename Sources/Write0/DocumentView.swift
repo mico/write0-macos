@@ -52,9 +52,9 @@ struct DocumentView: View {
         .background(Color(nsColor: Theme.background))
         .toolbar { toolbar }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        // In full screen there's only the page: no title bar or toolbar (the menu bar still
-        // drops down at the top edge).
-        .toolbarVisibility(state.isFullScreen ? .hidden : .automatic, for: .windowToolbar)
+        // In full screen the toolbar auto-hides with the menu bar (see
+        // `FullScreenChrome` in EditorView.swift). Hiding it from SwiftUI instead fights
+        // AppKit's reveal at the top edge: the menu bar never appears and the window stutters.
         .focusedSceneValue(\.exportContext, ExportContext(text: document.text, title: title))
         .onAppear { appearance.apply() }
         .onChange(of: appearance) { _, newValue in newValue.apply() }
