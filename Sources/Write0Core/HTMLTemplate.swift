@@ -9,7 +9,10 @@ public enum HTMLTemplate {
         case export
     }
 
-    public static func document(title: String, body: String, fontFamily: String, purpose: Purpose) -> String {
+    /// `fontFaces` is extra CSS, typically `@font-face` rules for bundled fonts.
+    public static func document(
+        title: String, body: String, fontFamily: String, purpose: Purpose, fontFaces: String = ""
+    ) -> String {
         let script = purpose == .preview ? previewScript : ""
         return """
             <!DOCTYPE html>
@@ -20,6 +23,7 @@ public enum HTMLTemplate {
             <meta name="generator" content="write0 for macOS">
             <title>\(MarkdownHTML.escape(title))</title>
             <style>
+            \(fontFaces)
             :root { --font: \(fontFamily); }
             \(baseCSS)
             \(purpose == .preview ? previewCSS : exportCSS)
@@ -35,7 +39,9 @@ public enum HTMLTemplate {
             """
     }
 
-    public static let monoFamily = #"ui-monospace, "SF Mono", Menlo, monospace"#
+    public static let duoFamily = #""iA Writer Duo S", ui-monospace, "SF Mono", Menlo, monospace"#
+    public static let monoFamily = #""iA Writer Mono S", ui-monospace, "SF Mono", Menlo, monospace"#
+    public static let quattroFamily = #""iA Writer Quattro S", -apple-system, "SF Pro Text", sans-serif"#
     public static let sansFamily = #"-apple-system, "SF Pro Text", "Helvetica Neue", sans-serif"#
     public static let serifFamily = #""New York", ui-serif, Georgia, serif"#
 

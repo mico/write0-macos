@@ -1,52 +1,160 @@
 import AppKit
 import Write0Core
 
-/// The writing surface: a TextKit 1 `NSTextView` with a centered text column, a thick blue
-/// caret, typewriter scrolling, focus dimming, list continuation and Markdown formatting commands.
+/// The writing surface: a TextKit 1 `NSTextView` with a centered text column, a text-height blue
+/// caret that fades as it blinks, typewriter scrolling, focus dimming, list continuation and
+/// Markdown formatting commands.
 final class WriterTextView: NSTextView {
     var settings = EditorSettings()
     var columnGutter: CGFloat = 0
     var characterWidth: CGFloat = 8
+    /// Larger top/bottom margins, used in full screen.
+    var isFullScreen = false {
+        didSet { if isFullScreen != oldValue { updateLayoutMetrics() } }
+    }
 
-    private let caretWidth: CGFloat = 2.5
+    /// Called when a live window resize ends, to re-scale the text once.
+    var onLiveResizeEnded: (() -> Void)?
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        onLiveResizeEnded?()
+    }
+
     private static let minimumHorizontalInset: CGFloat = 28
     private static let verticalInset: CGFloat = 56
 
+    private static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     // MARK: Caret
 
-    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        var rect = rect
-        rect.size.width = caretWidth
-        super.drawInsertionPoint(in: rect, color: Theme.accent, turnedOn: flag)
+    private let caret = CaretLayer()
+    /// When the text last changed; selection changes right after an edit aren't animated.
+    private var lastEdit: CFTimeInterval = 0
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        wantsLayer = true
+        layer?.addSublayer(caret)
+        // The system caret is replaced by `caret`; keep it invisible in case AppKit still draws one.
+        insertionPointColor = .clear
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.addObserver(self, selector: #selector(windowKeyChanged(_:)), name: name, object: nil)
+        }
     }
 
-    override func setNeedsDisplay(_ invalidRect: NSRect, avoidAdditionalLayout flag: Bool) {
-        var rect = invalidRect
-        rect.size.width += caretWidth - 1
-        super.setNeedsDisplay(rect, avoidAdditionalLayout: flag)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {}
+
+    @objc private func windowKeyChanged(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        updateCaret()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateCaret()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        defer { updateCaret() }
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        defer { updateCaret() }
+        return super.resignFirstResponder()
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        lastEdit = CACurrentMediaTime()
+        return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateCaret()
+    }
+
+    /// Shows the caret at the insertion point, sized to the text rather than the whole line,
+    /// and restarts its blink so it stays solid while you type or move.
+    func updateCaret() {
+        let selection = selectedRange()
+        let active = window?.isKeyWindow == true && window?.firstResponder === self && isEditable
+        guard active, selection.length == 0, let frame = caretFrame(at: selection.location) else {
+            caret.hide()
+            return
+        }
+        if caret.superlayer !== layer { layer?.addSublayer(caret) }
+        caret.contentsScale = window?.backingScaleFactor ?? 2
+        caret.show(at: frame, reduceMotion: Self.reduceMotion)
+    }
+
+    private func caretFrame(at location: Int) -> NSRect? {
+        guard let layoutManager, let textContainer else { return nil }
+        let length = (string as NSString).length
+        let location = min(location, length)
+        let font = (typingAttributes[.font] as? NSFont) ?? NSFont.systemFont(ofSize: settings.fontSize)
+        layoutManager.ensureLayout(for: textContainer)
+
+        // The insertion rect spans the whole line fragment, including the extra line spacing.
+        var count = 0
+        guard let rects = layoutManager.rectArray(
+            forCharacterRange: NSRange(location: location, length: 0),
+            withinSelectedCharacterRange: NSRange(location: location, length: 0),
+            in: textContainer, rectCount: &count), count > 0
+        else { return nil }
+        let line = rects[0]
+
+        // Baseline: from the glyph when there is one on this line, else the bottom of the fragment
+        // (TextKit 1 puts the extra spacing of `lineHeightMultiple` above the glyphs).
+        var baseline = line.maxY + font.descender
+        let onExtraLine = length == 0
+            || (location == length && (string as NSString).character(at: length - 1) == 10)
+        if !onExtraLine {
+            let glyph = layoutManager.glyphIndexForCharacter(at: location == length ? length - 1 : location)
+            let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            if abs(fragment.minY - line.minY) < 0.5 {
+                baseline = fragment.minY + layoutManager.location(forGlyphAt: glyph).y
+            }
+        }
+
+        let origin = textContainerOrigin
+        let size = font.pointSize
+        let top = baseline - max(font.capHeight, font.xHeight) - size * 0.16
+        let bottom = baseline + size * 0.2
+        let scale = window?.backingScaleFactor ?? 2
+        let x = ((line.minX + origin.x) * scale).rounded() / scale
+        return NSRect(x: x, y: top + origin.y, width: CaretLayer.width, height: bottom - top)
     }
 
     // MARK: Layout
 
-    /// Centers a column of `lineLength` characters and, in typewriter mode, pads top and
-    /// bottom by half the viewport so the first and last lines can reach the middle.
+    /// Centers a column of `lineLength` characters and, when the caret is kept centered, pads
+    /// top and bottom by half the viewport so the first and last lines can reach the middle.
     func updateLayoutMetrics() {
         guard let scrollView = enclosingScrollView else { return }
         let viewport = scrollView.contentSize
         let column = characterWidth * settings.lineLength
         let horizontal = max(Self.minimumHorizontalInset, (viewport.width - column) / 2 - columnGutter)
-        let vertical = settings.typewriter ? max(Self.verticalInset, viewport.height / 2) : Self.verticalInset
+        let margin = isFullScreen ? max(Self.verticalInset, viewport.height * 0.18) : Self.verticalInset
+        let vertical = settings.centersCaret ? max(margin, viewport.height / 2) : margin
         let inset = NSSize(width: horizontal.rounded(), height: vertical.rounded())
         if textContainerInset != inset {
             textContainerInset = inset
-            if settings.typewriter { centerCaret() }
+            if settings.centersCaret { centerCaret() }
         }
+        updateCaret()
     }
 
     // MARK: Typewriter
 
     override func scrollRangeToVisible(_ range: NSRange) {
-        if settings.typewriter, range.length == 0 || range == selectedRange() {
+        if settings.centersCaret, range.length == 0 || range == selectedRange() {
             centerCaret()
         } else {
             super.scrollRangeToVisible(range)
@@ -54,7 +162,7 @@ final class WriterTextView: NSTextView {
     }
 
     func centerCaret() {
-        guard settings.typewriter, let layoutManager, let textContainer,
+        guard settings.centersCaret, let layoutManager, let textContainer,
             let clip = enclosingScrollView?.contentView
         else { return }
         let caret = caretRect(layoutManager: layoutManager, textContainer: textContainer)
@@ -82,36 +190,88 @@ final class WriterTextView: NSTextView {
 
     // MARK: Focus mode
 
-    /// Dims everything except the current sentence or paragraph, using temporary attributes
-    /// so the document's own styling is untouched.
-    func updateFocusDimming() {
+    /// The range currently left undimmed, to tell when the focus moves.
+    private var focusedRange: NSRange?
+    /// Snapshot of the previous dimming, faded out over the new one.
+    private var fadeLayer: CALayer?
+
+    /// Dims everything except the current sentence or paragraph, using temporary attributes so
+    /// the document's own styling is untouched. Style-check marks and link underlines outside
+    /// the focus are hidden too. When the focus moves by navigation (not typing), the change
+    /// cross-fades.
+    func updateFocusDimming(animated: Bool = false) {
         guard let layoutManager else { return }
         let ns = string as NSString
         let full = NSRange(location: 0, length: ns.length)
-        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: full)
-        guard settings.focusMode, ns.length > 0 else { return }
+        guard settings.focusMode, ns.length > 0 else {
+            focusedRange = nil
+            for key in [NSAttributedString.Key.foregroundColor, .backgroundColor, .underlineColor] {
+                layoutManager.removeTemporaryAttribute(key, forCharacterRange: full)
+            }
+            return
+        }
 
-        let caret = min(selectedRange().location, ns.length)
-        var paragraph = ns.paragraphRange(for: NSRange(location: caret, length: 0))
+        let caretLocation = min(selectedRange().location, ns.length)
+        var paragraph = ns.paragraphRange(for: NSRange(location: caretLocation, length: 0))
         // Exclude the trailing newline so the caret on an empty line doesn't light the next one.
         while paragraph.length > 0, ns.character(at: paragraph.end - 1) == 10 { paragraph.length -= 1 }
 
         var focus = paragraph
         if settings.focusUnit == .sentence, paragraph.length > 0 {
-            focus = SentenceFinder.sentence(in: string, paragraph: paragraph, containing: caret)
+            focus = SentenceFinder.sentence(in: string, paragraph: paragraph, containing: caretLocation)
         }
         if selectedRange().length > 0 {
             focus = NSUnionRange(focus, selectedRange())
         }
-        if focus.location > 0 {
-            layoutManager.addTemporaryAttribute(
-                .foregroundColor, value: Theme.dimmed, forCharacterRange: NSRange(location: 0, length: focus.location))
+
+        let moved = focusedRange.map { $0.location != focus.location } ?? false
+        let justEdited = CACurrentMediaTime() - lastEdit < 0.1
+        if animated, moved, !justEdited, !Self.reduceMotion { snapshotForFade() }
+        focusedRange = focus
+
+        for key in [NSAttributedString.Key.foregroundColor, .backgroundColor, .underlineColor] {
+            layoutManager.removeTemporaryAttribute(key, forCharacterRange: full)
         }
-        if focus.end < ns.length {
-            layoutManager.addTemporaryAttribute(
-                .foregroundColor, value: Theme.dimmed,
-                forCharacterRange: NSRange(location: focus.end, length: ns.length - focus.end))
+        let before = NSRange(location: 0, length: focus.location)
+        let after = NSRange(location: focus.end, length: ns.length - focus.end)
+        for range in [before, after] where range.length > 0 {
+            layoutManager.addTemporaryAttributes(
+                [.foregroundColor: Theme.dimmed, .underlineColor: NSColor.clear], forCharacterRange: range)
+            // Style-check highlights fade away; code backgrounds stay as faint boxes.
+            textStorage?.enumerateAttribute(.backgroundColor, in: range) { value, run, _ in
+                guard let color = value as? NSColor, color !== Theme.codeBackground else { return }
+                layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.clear, forCharacterRange: run)
+            }
         }
+    }
+
+    /// Captures the visible text as it looks now and fades that picture out over the new state.
+    private func snapshotForFade() {
+        guard let layer, let rep = bitmapImageRepForCachingDisplay(in: visibleRect) else { return }
+        cacheDisplay(in: visibleRect, to: rep)
+
+        fadeLayer?.removeFromSuperlayer()
+        let snapshot = CALayer()
+        snapshot.contents = rep.cgImage
+        snapshot.frame = visibleRect
+        snapshot.contentsGravity = .resize
+        snapshot.zPosition = 1
+        layer.addSublayer(snapshot)
+        fadeLayer = snapshot
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak snapshot] in
+            snapshot?.removeFromSuperlayer()
+            if self?.fadeLayer === snapshot { self?.fadeLayer = nil }
+        }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.18
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        snapshot.opacity = 0
+        snapshot.add(fade, forKey: "fade")
+        CATransaction.commit()
     }
 
     // MARK: Lists
@@ -264,5 +424,52 @@ final class WriterTextView: NSTextView {
             return isEditable
         }
         return super.validateUserInterfaceItem(item)
+    }
+}
+
+/// The insertion point: a rounded blue bar as tall as the text. It stays solid right after the
+/// caret moves, then blinks with a short fade instead of switching on and off. A plain layer
+/// (not a view) so AppKit doesn't fold it into the text view's own drawing.
+final class CaretLayer: CALayer {
+    static let width: CGFloat = 2.5
+
+    override init() {
+        super.init()
+        backgroundColor = Theme.accent.cgColor
+        cornerRadius = 1
+        zPosition = 10
+        isHidden = true
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Moves the caret without implicit animation and restarts the blink.
+    func show(at frame: CGRect, reduceMotion: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.frame = frame
+        isHidden = false
+        opacity = 1
+        removeAnimation(forKey: "blink")
+        CATransaction.commit()
+        guard !reduceMotion else { return }
+        let blink = CAKeyframeAnimation(keyPath: "opacity")
+        blink.values = [1, 1, 0, 0, 1]
+        blink.keyTimes = [0, 0.45, 0.59, 0.86, 1]
+        blink.duration = 1.1
+        blink.repeatCount = .infinity
+        blink.beginTime = convertTime(CACurrentMediaTime(), from: nil) + 0.5
+        blink.fillMode = .backwards
+        blink.isRemovedOnCompletion = false
+        add(blink, forKey: "blink")
+    }
+
+    func hide() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        isHidden = true
+        removeAnimation(forKey: "blink")
+        CATransaction.commit()
     }
 }

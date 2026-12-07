@@ -15,12 +15,15 @@ struct PreviewView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.suppressesIncrementalRendering = true
+        configuration.setURLSchemeHandler(FontSchemeHandler(), forURLScheme: FontSchemeHandler.scheme)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         webView.setAccessibilityLabel("Preview")
         context.coordinator.webView = webView
-        let shell = HTMLTemplate.document(title: "Preview", body: "", fontFamily: font.cssFamily, purpose: .preview)
+        let shell = HTMLTemplate.document(
+            title: "Preview", body: "", fontFamily: font.cssFamily, purpose: .preview,
+            fontFaces: FontLibrary.cssFontFaces)
         webView.loadHTMLString(shell, baseURL: nil)
         context.coordinator.update(html: MarkdownHTML.render(markdown), font: font, scroll: scrollFraction)
         return webView

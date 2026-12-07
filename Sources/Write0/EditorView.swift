@@ -10,6 +10,9 @@ final class EditorState: ObservableObject {
     @Published var isTyping = false
     /// Editor scroll position, 0…1, mirrored by the preview.
     @Published var scrollFraction: CGFloat = 0
+    /// The window is in full screen: chrome is hidden and the counter only shows at the bottom edge.
+    @Published var isFullScreen = false
+    @Published var pointerNearBottom = false
 
     func noteTyping() {
         if !isTyping { isTyping = true }
@@ -24,6 +27,8 @@ final class EditorState: ObservableObject {
 struct EditorView: NSViewRepresentable {
     @Binding var text: String
     var settings: EditorSettings
+    /// Scale the text with the window width, keeping the line length in characters.
+    var responsiveText: Bool
     var state: EditorState
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -80,6 +85,11 @@ struct EditorView: NSViewRepresentable {
         NotificationCenter.default.addObserver(
             coordinator, selector: #selector(Coordinator.scrolled(_:)),
             name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(
+                coordinator, selector: #selector(Coordinator.fullScreenChanged(_:)), name: name, object: nil)
+        }
+        textView.onLiveResizeEnded = { [weak coordinator] in coordinator?.viewportChanged(nil) }
 
         coordinator.configure(settings: settings, force: true)
         textView.string = text
@@ -88,6 +98,7 @@ struct EditorView: NSViewRepresentable {
         DispatchQueue.main.async {
             textView.window?.makeFirstResponder(textView)
             textView.setSelectedRange(NSRange(location: 0, length: 0))
+            coordinator.setFullScreen(textView.window?.styleMask.contains(.fullScreen) == true)
             coordinator.viewportChanged(nil)
         }
         return scrollView
@@ -119,15 +130,19 @@ struct EditorView: NSViewRepresentable {
         var parent: EditorView
         weak var textView: WriterTextView?
         private let highlighter = Highlighter()
+        /// The settings in effect, with the text size scaled for the window.
         private var appliedSettings: EditorSettings?
+        private var requestedSettings: EditorSettings?
         private var pendingEdit: NSRange?
         private var statsWork: DispatchWorkItem?
         var isEditing = false
 
         init(_ parent: EditorView) { self.parent = parent }
 
-        func configure(settings: EditorSettings, force: Bool) {
+        func configure(settings requested: EditorSettings, force: Bool) {
             guard let textView else { return }
+            requestedSettings = requested
+            let settings = scaled(requested)
             let old = appliedSettings
             guard force || old != settings else { return }
             appliedSettings = settings
@@ -138,9 +153,20 @@ struct EditorView: NSViewRepresentable {
             if let old, settings.needsRestyle(from: old) { restyle(full: true) }
             textView.updateLayoutMetrics()
             textView.updateFocusDimming()
-            if settings.typewriter {
+            if settings.centersCaret {
                 DispatchQueue.main.async { textView.centerCaret() }
             }
+        }
+
+        /// Text grows gently with the window so a wide or full-screen window isn't a thin strip of
+        /// small type. The size is relative to the default 960 pt window and snaps to half points.
+        private func scaled(_ settings: EditorSettings) -> EditorSettings {
+            guard parent.responsiveText, let width = textView?.enclosingScrollView?.contentSize.width, width > 0
+            else { return settings }
+            let factor = min(1.6, max(0.85, pow(width / 960, 0.7)))
+            var scaled = settings
+            scaled.fontSize = (settings.fontSize * factor * 2).rounded() / 2
+            return scaled
         }
 
         func restyle(full: Bool) {
@@ -158,6 +184,7 @@ struct EditorView: NSViewRepresentable {
             textView.columnGutter = highlighter.gutter
             textView.typingAttributes = highlighter.typingAttributes(for: settings)
             textView.updateFocusDimming()
+            textView.updateCaret()
         }
 
         func refreshStats() {
@@ -213,15 +240,31 @@ struct EditorView: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView else { return }
-            textView.updateFocusDimming()
-            if textView.settings.typewriter { textView.centerCaret() }
+            textView.updateFocusDimming(animated: true)
+            if textView.settings.centersCaret { textView.centerCaret() }
+            textView.updateCaret()
             updateSelectionStats()
         }
 
         // MARK: Viewport
 
         @objc func viewportChanged(_ notification: Notification?) {
-            textView?.updateLayoutMetrics()
+            guard let textView else { return }
+            // Re-scaling the text restyles the document, so wait for a live resize to finish.
+            if let requestedSettings, !textView.inLiveResize {
+                configure(settings: requestedSettings, force: false)
+            }
+            textView.updateLayoutMetrics()
+        }
+
+        @objc func fullScreenChanged(_ notification: Notification) {
+            guard let window = notification.object as? NSWindow, window === textView?.window else { return }
+            setFullScreen(notification.name == NSWindow.willEnterFullScreenNotification)
+        }
+
+        func setFullScreen(_ fullScreen: Bool) {
+            textView?.isFullScreen = fullScreen
+            if parent.state.isFullScreen != fullScreen { parent.state.isFullScreen = fullScreen }
         }
 
         @objc func scrolled(_ notification: Notification) {
