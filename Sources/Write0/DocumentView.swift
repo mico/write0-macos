@@ -7,7 +7,7 @@ struct DocumentView: View {
 
     @StateObject private var state = EditorState()
 
-    @AppStorage(Pref.font) private var font: FontChoice = .mono
+    @AppStorage(Pref.font) private var font: FontChoice = Pref.defaultFont
     @AppStorage(Pref.fontSize) private var fontSize = Pref.defaultFontSize
     @AppStorage(Pref.lineLength) private var lineLength = Pref.defaultLineLength
     @AppStorage(Pref.lineSpacing) private var lineSpacing = Pref.defaultLineSpacing
@@ -20,6 +20,7 @@ struct DocumentView: View {
     @AppStorage(Pref.styleCheck) private var styleCheck = false
     @AppStorage(Pref.styleRules) private var styleRules = Pref.allStyleRules
     @AppStorage(Pref.showPreview) private var showPreview = false
+    @AppStorage(Pref.responsiveText) private var responsiveText = true
 
     private var settings: EditorSettings {
         EditorSettings(
@@ -38,8 +39,30 @@ struct DocumentView: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            content
+                .onContinuousHover { phase in
+                    state.revealChrome()
+                    var nearBottom = false
+                    if case .active(let point) = phase { nearBottom = point.y > geometry.size.height - 80 }
+                    if state.pointerNearBottom != nearBottom { state.pointerNearBottom = nearBottom }
+                }
+        }
+        .frame(minWidth: 480, idealWidth: 960, minHeight: 360, idealHeight: 720)
+        .background(Color(nsColor: Theme.background))
+        .toolbar { toolbar }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // In full screen there's only the page: no title bar or toolbar (the menu bar still
+        // drops down at the top edge).
+        .toolbarVisibility(state.isFullScreen ? .hidden : .automatic, for: .windowToolbar)
+        .focusedSceneValue(\.exportContext, ExportContext(text: document.text, title: title))
+        .onAppear { appearance.apply() }
+        .onChange(of: appearance) { _, newValue in newValue.apply() }
+    }
+
+    private var content: some View {
         HSplitView {
-            EditorView(text: $document.text, settings: settings, state: state)
+            EditorView(text: $document.text, settings: settings, responsiveText: responsiveText, state: state)
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) { StatusBar(state: state) }
 
@@ -49,14 +72,6 @@ struct DocumentView: View {
                     .background(Color(nsColor: Theme.background))
             }
         }
-        .frame(minWidth: 480, idealWidth: 960, minHeight: 360, idealHeight: 720)
-        .background(Color(nsColor: Theme.background))
-        .toolbar { toolbar }
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .onContinuousHover { _ in state.revealChrome() }
-        .focusedSceneValue(\.exportContext, ExportContext(text: document.text, title: title))
-        .onAppear { appearance.apply() }
-        .onChange(of: appearance) { _, newValue in newValue.apply() }
     }
 
     @ToolbarContentBuilder
@@ -66,7 +81,7 @@ struct DocumentView: View {
                 Toggle(isOn: $focusMode) {
                     Label("Focus Mode", systemImage: "scope")
                 }
-                .help("Focus Mode — dim everything but the current \(focusUnit.rawValue) (⌘D)")
+                .help("Focus Mode — dim everything but the current \(focusUnit.rawValue) and keep it centered (⌘D)")
 
                 Toggle(isOn: $typewriter) {
                     Label("Typewriter Mode", systemImage: "text.aligncenter")
@@ -94,7 +109,8 @@ struct DocumentView: View {
     }
 }
 
-/// Word / character / reading-time counter. Click to cycle; fades away while you type.
+/// Word / character / reading-time counter. Click to cycle; fades away while you type. In full
+/// screen it only appears when the pointer is near the bottom edge.
 struct StatusBar: View {
     @ObservedObject var state: EditorState
     @AppStorage(Pref.statusMetric) private var metric = 0
@@ -111,6 +127,10 @@ struct StatusBar: View {
         }
     }
 
+    private var isVisible: Bool {
+        !state.isTyping && (!state.isFullScreen || state.pointerNearBottom)
+    }
+
     var body: some View {
         Button {
             metric = (metric + 1) % 4
@@ -125,8 +145,9 @@ struct StatusBar: View {
         .buttonStyle(.plain)
         .help("Click to switch between words, characters, sentences and reading time")
         .padding(.bottom, 12)
-        .opacity(state.isTyping ? 0 : 1)
-        .animation(.easeInOut(duration: 0.4), value: state.isTyping)
+        .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(isVisible)
+        .animation(.easeInOut(duration: 0.4), value: isVisible)
         .accessibilityLabel(label)
     }
 }

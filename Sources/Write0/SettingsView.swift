@@ -16,11 +16,12 @@ struct SettingsView: View {
 
 private struct EditorSettingsPane: View {
     @AppStorage(Pref.appearance) private var appearance: AppearanceChoice = .system
-    @AppStorage(Pref.font) private var font: FontChoice = .mono
+    @AppStorage(Pref.font) private var font: FontChoice = Pref.defaultFont
     @AppStorage(Pref.fontSize) private var fontSize = Pref.defaultFontSize
     @AppStorage(Pref.lineLength) private var lineLength = Pref.defaultLineLength
     @AppStorage(Pref.lineSpacing) private var lineSpacing = Pref.defaultLineSpacing
     @AppStorage(Pref.focusUnit) private var focusUnit: FocusUnit = .sentence
+    @AppStorage(Pref.responsiveText) private var responsiveText = true
 
     var body: some View {
         Form {
@@ -43,6 +44,8 @@ private struct EditorSettingsPane: View {
                     Text("\(Int(fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
                 }
             }
+            Toggle("Scale text with window size", isOn: $responsiveText)
+                .help("Text grows in wide and full-screen windows; the line length in characters stays the same.")
             LabeledContent("Line length") {
                 HStack {
                     Slider(value: $lineLength, in: 40...100, step: 2)

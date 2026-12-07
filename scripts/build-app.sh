@@ -15,6 +15,7 @@ rm -rf "$APP" "$WORK"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK"
 cp "$BIN" "$APP/Contents/MacOS/Write0"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+cp -R "$ROOT/Resources/Fonts" "$APP/Contents/Resources/Fonts"
 
 swift "$ROOT/scripts/make-icon.swift" "$ROOT/Resources/logo.png" "$WORK/AppIcon.iconset"
 iconutil -c icns "$WORK/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"

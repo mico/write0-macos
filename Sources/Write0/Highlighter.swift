@@ -24,27 +24,23 @@ final class Highlighter {
     private func fonts(for settings: EditorSettings) -> Fonts {
         if let fonts, let key = fontKey, key == (settings.font, settings.fontSize) { return fonts }
         let size = settings.fontSize
-        let regular = settings.font.font(size: size)
-        let bold = settings.font.font(size: size, weight: .bold)
+        let face = settings.font
+        let regular = face.font(size: size)
         let made = Fonts(
-            regular: regular, bold: bold, italic: italic(regular), boldItalic: italic(bold),
-            code: settings.font == .mono ? regular : .monospacedSystemFont(ofSize: size * 0.92, weight: .regular))
+            regular: regular, bold: face.font(size: size, bold: true), italic: face.font(size: size, italic: true),
+            boldItalic: face.font(size: size, bold: true, italic: true),
+            // Inline code in a proportional face switches to Mono at the same size.
+            code: face.isMonospaced ? regular : FontChoice.mono.font(size: size))
         fonts = made
         fontKey = (settings.font, settings.fontSize)
         gutter = ("### " as NSString).size(withAttributes: [.font: regular]).width
         return made
     }
 
-    private func italic(_ font: NSFont) -> NSFont {
-        let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.italic))
-        return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
-    }
-
     func baseParagraphStyle(for settings: EditorSettings) -> NSParagraphStyle {
         _ = fonts(for: settings)
         let style = NSMutableParagraphStyle()
         style.lineHeightMultiple = settings.lineSpacing
-        style.paragraphSpacing = settings.fontSize * 0.15
         style.firstLineHeadIndent = gutter
         style.headIndent = gutter
         style.tailIndent = -gutter
@@ -104,14 +100,10 @@ final class Highlighter {
                 style = base.mutableCopy() as! NSMutableParagraphStyle
                 let markerWidth = prefixWidth(markerLength)
                 style.firstLineHeadIndent = max(0, gutter - markerWidth)
-                style.paragraphSpacingBefore = settings.fontSize * 0.5
             case .listItem(let prefixLength), .blockquote(let prefixLength):
                 style = base.mutableCopy() as! NSMutableParagraphStyle
                 style.headIndent = gutter + prefixWidth(prefixLength)
-            case .code:
-                style = base.mutableCopy() as! NSMutableParagraphStyle
-                style.paragraphSpacing = 0
-            case .plain:
+            case .code, .plain:
                 continue
             }
             let paragraph = (text as NSString).paragraphRange(for: line.range)

@@ -6,6 +6,10 @@ import Write0Core
 struct Write0App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        FontLibrary.register()
+    }
+
     var body: some Scene {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
             DocumentView(document: file.$document, fileURL: file.fileURL)
