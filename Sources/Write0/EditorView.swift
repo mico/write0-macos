@@ -240,8 +240,10 @@ struct EditorView: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView else { return }
-            textView.updateFocusDimming(animated: true)
-            if textView.settings.centersCaret { textView.centerCaret() }
+            if !textView.defersFocusUpdate {
+                textView.updateFocusDimming(animated: true)
+                if textView.settings.centersCaret { textView.centerCaret() }
+            }
             textView.updateCaret()
             updateSelectionStats()
         }
