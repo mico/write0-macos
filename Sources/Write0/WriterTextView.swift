@@ -112,10 +112,14 @@ final class WriterTextView: NSTextView {
 
         // Baseline: from the glyph when there is one on this line, else the bottom of the fragment
         // (TextKit 1 puts the extra spacing of `lineHeightMultiple` above the glyphs).
+        // An empty paragraph holds only its newline glyph, which TextKit places at the bottom of
+        // the fragment rather than on the baseline, so it gets the fallback too.
         var baseline = line.maxY + font.descender
-        let onExtraLine = length == 0
-            || (location == length && (string as NSString).character(at: length - 1) == 10)
-        if !onExtraLine {
+        let text = string as NSString
+        let onExtraLine = length == 0 || (location == length && text.character(at: length - 1) == 10)
+        let onEmptyLine = location < length && text.character(at: location) == 10
+            && (location == 0 || text.character(at: location - 1) == 10)
+        if !onExtraLine && !onEmptyLine {
             let glyph = layoutManager.glyphIndexForCharacter(at: location == length ? length - 1 : location)
             let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             if abs(fragment.minY - line.minY) < 0.5 {
@@ -123,13 +127,17 @@ final class WriterTextView: NSTextView {
             }
         }
 
+        // Sized like iA Writer's caret: as tall as a line (≈2.4 cap heights), centered on the
+        // capitals, ≈0.24 cap heights wide with fully rounded ends, and centered on the insertion point.
         let origin = textContainerOrigin
-        let size = font.pointSize
-        let top = baseline - max(font.capHeight, font.xHeight) - size * 0.16
-        let bottom = baseline + size * 0.2
         let scale = window?.backingScaleFactor ?? 2
-        let x = ((line.minX + origin.x) * scale).rounded() / scale
-        return NSRect(x: x, y: top + origin.y, width: CaretLayer.width, height: bottom - top)
+        func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+        let cap = font.capHeight > 0 ? font.capHeight : font.pointSize * 0.7
+        let width = max(2, snap(cap * 0.24))
+        let height = min(snap(cap * 2.4), line.height)
+        let center = baseline - cap / 2
+        let x = snap(line.minX + origin.x - width / 2)
+        return NSRect(x: x, y: snap(center - height / 2 + origin.y), width: width, height: height)
     }
 
     // MARK: Layout
@@ -431,12 +439,9 @@ final class WriterTextView: NSTextView {
 /// caret moves, then blinks with a short fade instead of switching on and off. A plain layer
 /// (not a view) so AppKit doesn't fold it into the text view's own drawing.
 final class CaretLayer: CALayer {
-    static let width: CGFloat = 2.5
-
     override init() {
         super.init()
-        backgroundColor = Theme.accent.cgColor
-        cornerRadius = 1
+        backgroundColor = Theme.caret.cgColor
         zPosition = 10
         isHidden = true
     }
@@ -449,6 +454,7 @@ final class CaretLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.frame = frame
+        cornerRadius = frame.width / 2
         isHidden = false
         opacity = 1
         removeAnimation(forKey: "blink")
