@@ -6,15 +6,24 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/build/write0.app"
 WORK="$ROOT/build/tmp"
-ARCHS=(--arch arm64 --arch x86_64)
 
 cd "$ROOT"
-swift build -c release --product Write0 "${ARCHS[@]}"
-BIN="$(swift build -c release "${ARCHS[@]}" --show-bin-path)/Write0"
+# Build each architecture separately and merge with lipo. A single
+# multi-arch `swift build` goes through the Xcode build system, which
+# fails on some toolchains (e.g. the GitHub macOS runner).
+# Each binary is copied out right away, because some toolchains write
+# every architecture to the same output path.
+rm -rf "$WORK" && mkdir -p "$WORK"
+BINS=()
+for ARCH in arm64 x86_64; do
+  swift build -c release --product Write0 --arch "$ARCH"
+  cp "$(swift build -c release --arch "$ARCH" --show-bin-path)/Write0" "$WORK/Write0-$ARCH"
+  BINS+=("$WORK/Write0-$ARCH")
+done
 
-rm -rf "$APP" "$WORK"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK"
-cp "$BIN" "$APP/Contents/MacOS/Write0"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+lipo -create "${BINS[@]}" -output "$APP/Contents/MacOS/Write0"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp -R "$ROOT/Resources/Fonts" "$APP/Contents/Resources/Fonts"
 
