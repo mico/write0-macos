@@ -34,6 +34,8 @@ enum Theme {
     static let link = NSColor.dynamic(light: 0x1A8FD8, dark: 0x4FB7F5)
     /// The signature caret blue.
     static let accent = NSColor(hex: 0x19A6F3)
+    /// iA Writer's caret cyan: a vivid Display P3 blue, brighter and greener than `accent`.
+    static let caret = NSColor(displayP3Red: 0, green: 0.75, blue: 1, alpha: 1)
     static let selection = NSColor.dynamic(light: 0x19A6F3, dark: 0x19A6F3, alpha: 0.22, darkAlpha: 0.32)
 
     static func color(for wordClass: WordClass) -> NSColor {

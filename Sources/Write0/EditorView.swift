@@ -57,7 +57,7 @@ struct EditorView: NSViewRepresentable {
         textView.smartInsertDeleteEnabled = false
         textView.drawsBackground = true
         textView.backgroundColor = Theme.background
-        textView.insertionPointColor = Theme.accent
+        textView.insertionPointColor = Theme.caret
         textView.selectedTextAttributes = [.backgroundColor: Theme.selection]
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
