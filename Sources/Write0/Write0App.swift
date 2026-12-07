@@ -8,6 +8,9 @@ struct Write0App: App {
 
     init() {
         FontLibrary.register()
+        // Document apps show an Open panel at launch by default; write0 goes straight to writing
+        // instead (see `AppDelegate.applicationShouldOpenUntitledFile`).
+        UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": false])
     }
 
     var body: some Scene {
@@ -27,6 +30,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let stored = UserDefaults.standard.string(forKey: Pref.appearance) ?? ""
         (AppearanceChoice(rawValue: stored) ?? .system).apply()
+    }
+
+    /// Called at launch (and when the Dock icon is clicked) if no document window is open.
+    /// Reopens the most recent document if it still exists; otherwise a new untitled one opens.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        let controller = NSDocumentController.shared
+        guard let url = controller.recentDocumentURLs.first(where: { FileManager.default.fileExists(atPath: $0.path) })
+        else { return true }
+        controller.openDocument(withContentsOf: url, display: true) { document, _, error in
+            if document == nil || error != nil {
+                controller.newDocument(nil)
+            }
+        }
+        return false
     }
 }
 
