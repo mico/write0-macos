@@ -163,23 +163,57 @@ final class WriterTextView: NSTextView {
 
     override func scrollRangeToVisible(_ range: NSRange) {
         if settings.centersCaret, range.length == 0 || range == selectedRange() {
-            centerCaret()
+            if !defersFocusUpdate { centerCaret() }
         } else {
             super.scrollRangeToVisible(range)
         }
     }
 
-    func centerCaret() {
+    /// Whether a smooth centering scroll is in flight.
+    private var isAnimatingScroll = false
+
+    /// Scrolls so the caret's line sits in the middle of the viewport. Typing and keyboard
+    /// navigation jump there at once; after a click or selection the scroll glides (`animated`).
+    func centerCaret(animated: Bool = false) {
         guard settings.centersCaret, let layoutManager, let textContainer,
-            let clip = enclosingScrollView?.contentView
+            let scrollView = enclosingScrollView
         else { return }
+        let clip = scrollView.contentView
         let caret = caretRect(layoutManager: layoutManager, textContainer: textContainer)
         let target = caret.midY + textContainerOrigin.y - clip.bounds.height / 2
         let maxY = max(0, frame.height - clip.bounds.height)
         let point = NSPoint(x: clip.bounds.origin.x, y: min(max(0, target), maxY))
-        if abs(point.y - clip.bounds.origin.y) > 0.5 {
+
+        if animated, !Self.reduceMotion {
+            guard abs(point.y - clip.bounds.origin.y) > 0.5 else { return }
+            let distance = abs(point.y - clip.bounds.origin.y)
+            isAnimatingScroll = true
+            NSAnimationContext.runAnimationGroup { context in
+                // Longer moves take a little longer, within a short range.
+                context.duration = min(0.45, max(0.22, Double(distance) / 2000))
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.allowsImplicitAnimation = true
+                clip.animator().setBoundsOrigin(point)
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.isAnimatingScroll = false
+                    scrollView.reflectScrolledClipView(clip)
+                }
+            }
+            return
+        }
+
+        if isAnimatingScroll {
+            // Replace the running animation, or it would keep pulling the view to its old target.
+            isAnimatingScroll = false
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                clip.animator().setBoundsOrigin(point)
+            }
+            scrollView.reflectScrolledClipView(clip)
+        } else if abs(point.y - clip.bounds.origin.y) > 0.5 {
             clip.setBoundsOrigin(point)
-            enclosingScrollView?.reflectScrolledClipView(clip)
+            scrollView.reflectScrolledClipView(clip)
         }
     }
 
@@ -194,6 +228,40 @@ final class WriterTextView: NSTextView {
         }
         let glyph = layoutManager.glyphIndexForCharacter(at: min(location, max(0, length - 1)))
         return layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    }
+
+    // MARK: Mouse selection
+
+    /// True while a click or drag is being tracked, and for a double-click interval after it.
+    /// Moving the focus or re-centering the line then would shift the text under the pointer,
+    /// so a double-click or drag would land on the wrong words. Like iA Writer, the focus
+    /// catches up once the mouse has settled.
+    private(set) var defersFocusUpdate = false
+    private var deferredFocusWork: DispatchWorkItem?
+
+    override func mouseDown(with event: NSEvent) {
+        deferredFocusWork?.cancel()
+        defersFocusUpdate = true
+        // NSTextView tracks the click and any drag inside `super`, returning on mouse up.
+        super.mouseDown(with: event)
+        let work = DispatchWorkItem { [weak self] in self?.applyDeferredFocus() }
+        deferredFocusWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if defersFocusUpdate { applyDeferredFocus() }
+        super.keyDown(with: event)
+    }
+
+    private func applyDeferredFocus() {
+        deferredFocusWork?.cancel()
+        deferredFocusWork = nil
+        guard defersFocusUpdate else { return }
+        defersFocusUpdate = false
+        updateFocusDimming(animated: true)
+        centerCaret(animated: true)
+        updateCaret()
     }
 
     // MARK: Focus mode
