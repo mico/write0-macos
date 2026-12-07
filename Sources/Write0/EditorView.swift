@@ -98,6 +98,7 @@ struct EditorView: NSViewRepresentable {
         DispatchQueue.main.async {
             textView.window?.makeFirstResponder(textView)
             textView.setSelectedRange(NSRange(location: 0, length: 0))
+            if let window = textView.window { FullScreenChrome.install(on: window) }
             coordinator.setFullScreen(textView.window?.styleMask.contains(.fullScreen) == true)
             coordinator.viewportChanged(nil)
         }
@@ -261,6 +262,7 @@ struct EditorView: NSViewRepresentable {
 
         @objc func fullScreenChanged(_ notification: Notification) {
             guard let window = notification.object as? NSWindow, window === textView?.window else { return }
+            FullScreenChrome.install(on: window)
             setFullScreen(notification.name == NSWindow.willEnterFullScreenNotification)
         }
 
@@ -276,6 +278,45 @@ struct EditorView: NSViewRepresentable {
             if abs(fraction - parent.state.scrollFraction) > 0.002 {
                 parent.state.scrollFraction = fraction
             }
+        }
+    }
+}
+
+/// Only the page shows in full screen: the toolbar slides down together with the menu bar when
+/// the pointer reaches the top edge and slides away again when it leaves, like the title bar of
+/// any full-screen app.
+///
+/// AppKit asks the window's delegate for these options as the window enters full screen. SwiftUI
+/// owns that delegate, so instead of replacing it, the method is added to (or wrapped around) the
+/// delegate's class once.
+@MainActor
+enum FullScreenChrome {
+    private static let selector = #selector(NSWindowDelegate.window(_:willUseFullScreenPresentationOptions:))
+    private static var patchedClasses = Set<ObjectIdentifier>()
+
+    private typealias Options = @convention(c) (AnyObject, Selector, NSWindow, UInt) -> UInt
+    private typealias Block = @convention(block) (AnyObject, NSWindow, UInt) -> UInt
+
+    private static func adjusted(_ raw: UInt) -> UInt {
+        NSApplication.PresentationOptions(rawValue: raw)
+            .union([.fullScreen, .autoHideMenuBar, .autoHideToolbar]).rawValue
+    }
+
+    static func install(on window: NSWindow) {
+        guard let delegate = window.delegate else { return }
+        let cls: AnyClass = type(of: delegate)
+        guard patchedClasses.insert(ObjectIdentifier(cls)).inserted else { return }
+
+        if let method = class_getInstanceMethod(cls, selector) {
+            // SwiftUI already answers: keep its options and add auto-hiding.
+            let original = unsafeBitCast(method_getImplementation(method), to: Options.self)
+            let block: Block = { object, window, proposed in
+                adjusted(original(object, selector, window, proposed))
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        } else {
+            let block: Block = { _, _, proposed in adjusted(proposed) }
+            class_addMethod(cls, selector, imp_implementationWithBlock(block), "Q@:@Q")
         }
     }
 }

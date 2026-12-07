@@ -57,6 +57,8 @@ final class WriterTextView: NSTextView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Early enough for a window that is restored straight into full screen.
+        if let window { FullScreenChrome.install(on: window) }
         updateCaret()
     }
 
