@@ -2,6 +2,8 @@
 
 A native Mac version of [write0](https://write.omarbadri.dev/), built with SwiftUI and AppKit. Like [iA Writer](https://ia.net/writer), it edits plain Markdown files on disk and keeps the interface out of your way.
 
+![write0 editing a Markdown document in dark mode](docs/screenshot.png)
+
 ## Features
 
 - **Plain files.** Opens and saves `.md`, `.markdown` and `.txt` documents. Autosave, Versions, Revert, tabs, iCloud Drive and Open Recent come from macOS.
