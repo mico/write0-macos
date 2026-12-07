@@ -4,7 +4,7 @@ A native Mac version of [write0](https://write.omarbadri.dev/), built with Swift
 
 ## Features
 
-- **Plain files.** Opens and saves `.md`, `.markdown` and `.txt` documents. Autosave, Versions, Revert, tabs, iCloud Drive and Open Recent come from macOS.
+- **Plain files.** Opens and saves `.md`, `.markdown` and `.txt` documents. At launch it reopens your last document (or starts a new one) instead of showing an Open panel. Autosave, Versions, Revert, tabs, iCloud Drive and Open Recent come from macOS.
 - **Markdown styling in place.** Markup stays visible but fades back. Heading `#` markers hang in the left margin so the text lines up. Bold, italic, code, links and quotes take on their formatting as you type.
 - **Focus Mode** (⌘D). Dims everything except the current sentence or paragraph and keeps that line centered. The highlight cross-fades as you move, and style-check marks outside it are hidden.
 - **Typewriter Mode** (⌥⌘T). Keeps the line you're writing centered in the window.
