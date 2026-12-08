@@ -46,7 +46,10 @@ final class WriterTextView: NSTextView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        caret.hide()  // stops its blink timer, which holds the layer
+    }
 
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {}
 
@@ -57,6 +60,7 @@ final class WriterTextView: NSTextView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observeLiveScroll()
         // Early enough for a window that is restored straight into full screen.
         if let window { FullScreenChrome.install(on: window) }
         updateCaret()
@@ -82,6 +86,41 @@ final class WriterTextView: NSTextView {
         updateCaret()
     }
 
+    // MARK: Live scrolling
+
+    /// True while the user scrolls (trackpad momentum included). The caret stops blinking then:
+    /// a forever-repeating fade inside the scrolled text makes the system pick a low refresh rate
+    /// for the window, and in full screen, where this window is all that's on the display,
+    /// scrolling visibly stutters.
+    private var isLiveScrolling = false
+    private weak var observedScrollView: NSScrollView?
+
+    private func observeLiveScroll() {
+        guard let scrollView = enclosingScrollView, scrollView !== observedScrollView else { return }
+        let center = NotificationCenter.default
+        if let old = observedScrollView {
+            center.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: old)
+            center.removeObserver(self, name: NSScrollView.didEndLiveScrollNotification, object: old)
+        }
+        observedScrollView = scrollView
+        center.addObserver(
+            self, selector: #selector(liveScrollStarted(_:)),
+            name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        center.addObserver(
+            self, selector: #selector(liveScrollEnded(_:)),
+            name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+    }
+
+    @objc private func liveScrollStarted(_ notification: Notification) {
+        isLiveScrolling = true
+        caret.pauseBlink()
+    }
+
+    @objc private func liveScrollEnded(_ notification: Notification) {
+        isLiveScrolling = false
+        updateCaret()
+    }
+
     /// Shows the caret at the insertion point, sized to the text rather than the whole line,
     /// and restarts its blink so it stays solid while you type or move.
     func updateCaret() {
@@ -93,7 +132,7 @@ final class WriterTextView: NSTextView {
         }
         if caret.superlayer !== layer { layer?.addSublayer(caret) }
         caret.contentsScale = window?.backingScaleFactor ?? 2
-        caret.show(at: frame, reduceMotion: Self.reduceMotion)
+        caret.show(at: frame, blinks: !Self.reduceMotion && !isLiveScrolling)
     }
 
     private func caretFrame(at location: Int) -> NSRect? {
@@ -506,7 +545,8 @@ final class WriterTextView: NSTextView {
 }
 
 /// The insertion point: a rounded blue bar as tall as the text. It stays solid right after the
-/// caret moves, then blinks with a short fade instead of switching on and off. A plain layer
+/// caret moves, then blinks with a short fade instead of switching on and off. It holds still
+/// while the text scrolls (see `WriterTextView.isLiveScrolling`). A plain layer
 /// (not a view) so AppKit doesn't fold it into the text view's own drawing.
 final class CaretLayer: CALayer {
     override init() {
@@ -519,33 +559,79 @@ final class CaretLayer: CALayer {
     override init(layer: Any) { super.init(layer: layer) }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    // The blink is timed with timers, one short fade at a time, rather than as a repeating
+    // Core Animation keyframe animation. A forever-running animation keeps the window's
+    // display link going and lets the system drop the refresh rate for it; in full screen
+    // that made scrolling stutter, even when it started between fades.
+    private static let holdOn: TimeInterval = 0.5
+    private static let holdOff: TimeInterval = 0.3
+    private static let fade: TimeInterval = 0.15
+    private var blinkTimer: Timer?
+
     /// Moves the caret without implicit animation and restarts the blink.
-    func show(at frame: CGRect, reduceMotion: Bool) {
+    func show(at frame: CGRect, blinks: Bool) {
+        stopBlink()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.frame = frame
         cornerRadius = frame.width / 2
         isHidden = false
         opacity = 1
-        removeAnimation(forKey: "blink")
         CATransaction.commit()
-        guard !reduceMotion else { return }
-        let blink = CAKeyframeAnimation(keyPath: "opacity")
-        blink.values = [1, 1, 0, 0, 1]
-        blink.keyTimes = [0, 0.45, 0.59, 0.86, 1]
-        blink.duration = 1.1
-        blink.repeatCount = .infinity
-        blink.beginTime = convertTime(CACurrentMediaTime(), from: nil) + 0.5
-        blink.fillMode = .backwards
-        blink.isRemovedOnCompletion = false
-        add(blink, forKey: "blink")
+        // Solid for a moment after the caret moves, then the first fade.
+        if blinks { scheduleBlink(after: 0.5 + Self.holdOn, fadingOut: true) }
+    }
+
+    /// Holds the caret solid, e.g. while the text scrolls.
+    func pauseBlink() {
+        stopBlink()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        opacity = 1
+        CATransaction.commit()
     }
 
     func hide() {
+        stopBlink()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         isHidden = true
-        removeAnimation(forKey: "blink")
+        opacity = 1
         CATransaction.commit()
+    }
+
+    private func stopBlink() {
+        blinkTimer?.invalidate()
+        blinkTimer = nil
+        removeAnimation(forKey: "blink")
+    }
+
+    /// Whether the next scheduled step fades the caret out (else in).
+    private var nextFadesOut = true
+
+    private func scheduleBlink(after delay: TimeInterval, fadingOut: Bool) {
+        nextFadesOut = fadingOut
+        let timer = Timer(
+            timeInterval: delay, target: self, selector: #selector(blinkStep(_:)), userInfo: nil, repeats: false)
+        timer.tolerance = 0.02
+        RunLoop.main.add(timer, forMode: .common)
+        blinkTimer = timer
+    }
+
+    @objc private func blinkStep(_ timer: Timer) {
+        let fadingOut = nextFadesOut
+        let target: Float = fadingOut ? 0 : 1
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1 - target
+        fade.toValue = target
+        fade.duration = Self.fade
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        opacity = target
+        add(fade, forKey: "blink")
+        CATransaction.commit()
+        let hold = fadingOut ? Self.holdOff : Self.holdOn
+        scheduleBlink(after: Self.fade + hold, fadingOut: !fadingOut)
     }
 }

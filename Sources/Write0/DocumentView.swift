@@ -67,7 +67,7 @@ struct DocumentView: View {
                 .overlay(alignment: .bottom) { StatusBar(state: state) }
 
             if showPreview {
-                PreviewView(markdown: document.text, font: font, scrollFraction: state.scrollFraction)
+                PreviewView(markdown: document.text, font: font, scroll: state.scroll)
                     .frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(nsColor: Theme.background))
             }
