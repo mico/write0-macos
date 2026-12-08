@@ -8,8 +8,9 @@ final class EditorState: ObservableObject {
     @Published var stats = TextStats("")
     @Published var selectionWords = 0
     @Published var isTyping = false
-    /// Editor scroll position, 0…1, mirrored by the preview.
-    @Published var scrollFraction: CGFloat = 0
+    /// Editor scroll position, mirrored by the preview. Kept out of this object's published
+    /// state so scrolling doesn't re-render the whole document view on every step.
+    let scroll = ScrollSync()
     /// The window is in full screen: chrome is hidden and the counter only shows at the bottom edge.
     @Published var isFullScreen = false
     @Published var pointerNearBottom = false
@@ -22,6 +23,12 @@ final class EditorState: ObservableObject {
     func revealChrome() {
         if isTyping { isTyping = false }
     }
+}
+
+/// The editor's scroll position, 0…1, which the preview follows.
+@MainActor
+final class ScrollSync: ObservableObject {
+    @Published var fraction: CGFloat = 0
 }
 
 struct EditorView: NSViewRepresentable {
@@ -93,6 +100,7 @@ struct EditorView: NSViewRepresentable {
 
         coordinator.configure(settings: settings, force: true)
         textView.string = text
+        coordinator.syncedText = text
         coordinator.restyle(full: true)
         coordinator.refreshStats()
         DispatchQueue.main.async {
@@ -110,10 +118,14 @@ struct EditorView: NSViewRepresentable {
         coordinator.parent = self
         guard let textView = coordinator.textView else { return }
 
-        // Text replaced from outside the editor (e.g. Revert To Saved).
-        if textView.string != text, !coordinator.isEditing {
+        // Text replaced from outside the editor (e.g. Revert To Saved). Compared with the last
+        // text exchanged with the binding rather than `textView.string`: that comparison walks
+        // the whole document, while this one usually sees the same string storage and returns
+        // at once.
+        if text != coordinator.syncedText, !coordinator.isEditing {
             let selection = textView.selectedRange()
             textView.string = text
+            coordinator.syncedText = text
             let length = (text as NSString).length
             textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
             coordinator.restyle(full: true)
@@ -137,6 +149,8 @@ struct EditorView: NSViewRepresentable {
         private var pendingEdit: NSRange?
         private var statsWork: DispatchWorkItem?
         var isEditing = false
+        /// The text last passed between the editor and the `text` binding.
+        var syncedText = ""
 
         init(_ parent: EditorView) { self.parent = parent }
 
@@ -227,7 +241,9 @@ struct EditorView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
             isEditing = true
-            parent.text = textView.string
+            let text = textView.string
+            syncedText = text
+            parent.text = text
             isEditing = false
             if !textView.hasMarkedText() { restyle(full: false) }
             parent.state.noteTyping()
@@ -275,9 +291,8 @@ struct EditorView: NSViewRepresentable {
             guard let textView, let clip = textView.enclosingScrollView?.contentView else { return }
             let maxY = textView.frame.height - clip.bounds.height
             let fraction = maxY > 0 ? min(1, max(0, clip.bounds.origin.y / maxY)) : 0
-            if abs(fraction - parent.state.scrollFraction) > 0.002 {
-                parent.state.scrollFraction = fraction
-            }
+            let scroll = parent.state.scroll
+            if abs(fraction - scroll.fraction) > 0.002 { scroll.fraction = fraction }
         }
     }
 }
