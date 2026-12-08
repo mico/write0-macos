@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import WebKit
 import Write0Core
@@ -8,7 +9,8 @@ import Write0Core
 struct PreviewView: NSViewRepresentable {
     var markdown: String
     var font: FontChoice
-    var scrollFraction: CGFloat
+    /// Followed directly by the coordinator, so scrolling doesn't re-render SwiftUI views.
+    var scroll: ScrollSync
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -25,12 +27,13 @@ struct PreviewView: NSViewRepresentable {
             title: "Preview", body: "", fontFamily: font.cssFamily, purpose: .preview,
             fontFaces: FontLibrary.cssFontFaces)
         webView.loadHTMLString(shell, baseURL: nil)
-        context.coordinator.update(html: MarkdownHTML.render(markdown), font: font, scroll: scrollFraction)
+        context.coordinator.update(html: MarkdownHTML.render(markdown), font: font)
+        context.coordinator.follow(scroll)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        context.coordinator.update(html: MarkdownHTML.render(markdown), font: font, scroll: scrollFraction)
+        context.coordinator.update(html: MarkdownHTML.render(markdown), font: font)
     }
 
     @MainActor
@@ -44,11 +47,21 @@ struct PreviewView: NSViewRepresentable {
         private var scroll: CGFloat = 0
         private var renderedScroll: CGFloat?
 
-        func update(html: String, font: FontChoice, scroll: CGFloat) {
+        private var scrollSubscription: AnyCancellable?
+
+        func update(html: String, font: FontChoice) {
             self.html = html
             self.font = font
-            self.scroll = scroll
             flush()
+        }
+
+        func follow(_ sync: ScrollSync) {
+            scrollSubscription = sync.$fraction.sink { [weak self] fraction in
+                MainActor.assumeIsolated {
+                    self?.scroll = fraction
+                    self?.flush()
+                }
+            }
         }
 
         private func flush() {
