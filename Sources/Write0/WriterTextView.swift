@@ -168,14 +168,14 @@ final class WriterTextView: NSTextView {
             }
         }
 
-        // Sized like iA Writer's caret: as tall as a line (≈2.4 cap heights), centered on the
-        // capitals, ≈0.24 cap heights wide with fully rounded ends, and centered on the insertion point.
+        // Sized like iA Writer's caret: ≈2.1 cap heights tall, centered on the
+        // capitals, ≈0.14 cap heights wide with fully rounded ends, and centered on the insertion point.
         let origin = textContainerOrigin
         let scale = window?.backingScaleFactor ?? 2
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
         let cap = font.capHeight > 0 ? font.capHeight : font.pointSize * 0.7
-        let width = max(2, snap(cap * 0.24))
-        let height = min(snap(cap * 2.4), line.height)
+        let width = max(2, snap(cap * 0.14))
+        let height = min(snap(cap * 2.1), line.height)
         let center = baseline - cap / 2
         let x = snap(line.minX + origin.x - width / 2)
         return NSRect(x: x, y: snap(center - height / 2 + origin.y), width: width, height: height)
